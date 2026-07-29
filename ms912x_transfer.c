@@ -166,16 +166,19 @@ static int ms912x_fb_xrgb8888_to_yuv422(void *dst, const struct iosys_map *src,
 		(struct ms912x_frame_update_header *)dst;
 	struct iosys_map fb_map;
 	int i, x, y1, y2, width;
-	void *temp_buffer;
+	u32 stack_buf[128];
+	void *temp_buffer = stack_buf;
 
 	y1 = rect->y1;
 	y2 = min((unsigned int)rect->y2, fb->height);
 	x = rect->x1;
 	width = drm_rect_width(rect);
 
-	temp_buffer = kmalloc(width * 4, GFP_KERNEL);
-	if (!temp_buffer)
-		return -ENOMEM;
+	if (width > 128) {
+		temp_buffer = kmalloc(width * 4, GFP_KERNEL);
+		if (!temp_buffer)
+			return -ENOMEM;
+	}
 
 	header->header = cpu_to_be16(0xff00);
 	header->x = x / 16;
@@ -191,7 +194,8 @@ static int ms912x_fb_xrgb8888_to_yuv422(void *dst, const struct iosys_map *src,
 		dst += width * 2;
 	}
 
-	kfree(temp_buffer);
+	if (temp_buffer != stack_buf)
+		kfree(temp_buffer);
 	memcpy(dst, ms912x_end_of_buffer, sizeof(ms912x_end_of_buffer));
 	return 0;
 }
@@ -213,6 +217,8 @@ int ms912x_fb_send_rect(struct drm_framebuffer *fb, const struct iosys_map *map,
 	 * need to be aligned
 	 */
 	width = min(ALIGN(rect->x2, 16), ALIGN_DOWN((int)fb->width, 16)) - x;
+	if (width <= 0 || rect->y2 <= rect->y1)
+		return 0;
 	rect->x1 = x;
 	rect->x2 = x + width;
 	current_request = &ms912x->requests[ms912x->current_request];

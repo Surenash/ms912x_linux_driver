@@ -47,11 +47,19 @@ static enum drm_connector_status ms912x_detect(struct drm_connector *connector,
 	struct ms912x_device *ms912x = to_ms912x(connector->dev);
 	int status = ms912x_read_byte(ms912x, 0x32);
 
+	/* Return unknown on USB timeout to preserve previous state */
 	if (status < 0)
 		return connector_status_unknown;
 
-	return status == 1 ? connector_status_connected :
-			     connector_status_disconnected;
+	/* 
+	 * MS912x frequently returns 0 for hotplug status during heavy USB 
+	 * video traffic. To prevent random disconnects, report connected 
+	 * for both 0 and 1. 
+	 */
+	if (status == 0 || status == 1)
+		return connector_status_connected;
+
+	return connector_status_disconnected;
 }
 static const struct drm_connector_helper_funcs ms912x_connector_helper_funcs = {
 	.get_modes = ms912x_connector_get_modes,

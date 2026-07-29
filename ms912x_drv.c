@@ -138,10 +138,8 @@ static void ms912x_pipe_enable(struct drm_simple_display_pipe *pipe,
 	struct drm_display_mode *mode = &crtc_state->mode;
 
 	ms912x_power_on(ms912x);
-
-	if (crtc_state->mode_changed) {
-		ms912x_set_resolution(ms912x, ms912x_get_mode(mode));
-	}
+	ms912x_set_resolution(ms912x, ms912x_get_mode(mode));
+	memset(&ms912x->update_rect, 0, sizeof(ms912x->update_rect));
 }
 
 static void ms912x_pipe_disable(struct drm_simple_display_pipe *pipe)
@@ -169,6 +167,11 @@ static int ms912x_pipe_check(struct drm_simple_display_pipe *pipe,
 	return 0;
 }
 
+static inline bool ms912x_rect_is_valid(const struct drm_rect *r)
+{
+	return (r->x2 > r->x1 && r->y2 > r->y1);
+}
+
 static void ms912x_merge_rects(struct drm_rect *dest, struct drm_rect *r1,
 			       struct drm_rect *r2)
 {
@@ -186,6 +189,7 @@ static void ms912x_pipe_update(struct drm_simple_display_pipe *pipe,
 		to_drm_shadow_plane_state(state);
 	struct ms912x_device *ms912x;
 	struct drm_rect current_rect, rect;
+	int ret;
 
 	if (!state->fb)
 		return;
@@ -193,18 +197,29 @@ static void ms912x_pipe_update(struct drm_simple_display_pipe *pipe,
 	ms912x = to_ms912x(state->fb->dev);
 
 	if (drm_atomic_helper_damage_merged(old_state, state, &current_rect)) {
-		ms912x_merge_rects(&rect, &current_rect, &ms912x->update_rect);
-		if (ms912x_fb_send_rect(state->fb, &shadow_plane_state->data[0], &rect)) {
-			ms912x_merge_rects(&ms912x->update_rect, &ms912x->update_rect, &rect);
+		if (ms912x_rect_is_valid(&ms912x->update_rect)) {
+			ms912x_merge_rects(&rect, &current_rect, &ms912x->update_rect);
 		} else {
-			ms912x->update_rect = current_rect;
+			rect = current_rect;
+		}
+
+		ret = ms912x_fb_send_rect(state->fb, &shadow_plane_state->data[0], &rect);
+		if (ret == 0) {
+			memset(&ms912x->update_rect, 0, sizeof(ms912x->update_rect));
+		} else {
+			ms912x->update_rect = rect;
 		}
 	} else {
 		rect.x1 = 0;
 		rect.y1 = 0;
 		rect.x2 = state->fb->width;
 		rect.y2 = state->fb->height;
-		ms912x_fb_send_rect(state->fb, &shadow_plane_state->data[0], &rect);
+		ret = ms912x_fb_send_rect(state->fb, &shadow_plane_state->data[0], &rect);
+		if (ret == 0) {
+			memset(&ms912x->update_rect, 0, sizeof(ms912x->update_rect));
+		} else {
+			ms912x->update_rect = rect;
+		}
 	}
 }
 
